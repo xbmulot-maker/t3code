@@ -1,0 +1,39 @@
+name: T3 worktree compatibility
+on:
+  push:
+    branches:
+      - T3_Worktree_Compatibility_Apple_Silicon
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - name: Check out the pinned public source
+        run: |
+          git init -q .
+          git fetch --no-tags --no-recurse-submodules --depth=2 "https://github.com/${GITHUB_REPOSITORY}.git" "${GITHUB_SHA}"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26.13.1
+          package-manager-cache: false
+      - name: Install pinned dependencies
+        run: |
+          test "$(git rev-parse HEAD^)" = "7219152a726617f15cb58f0985ce567b7f350f54"
+          git diff --exit-code HEAD^ HEAD -- apps/server/src/workspace/TaskFolders.ts apps/server/src/workspace/TaskFolders.test.ts
+          npm install --global pnpm@12.14.0
+          pnpm --filter 't3...' install --frozen-lockfile --ignore-scripts
+      - name: Verify macOS worktree cases
+        working-directory: apps/server
+        run: |
+          uname -srm
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+          sw_vers
+          node --version
+          git --version
+          ./node_modules/.bin/vp test run src/workspace/TaskFolders.test.ts --reporter=verbose

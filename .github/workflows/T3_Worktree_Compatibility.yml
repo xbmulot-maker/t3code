@@ -1,0 +1,34 @@
+name: T3 worktree compatibility
+on:
+  push:
+    branches:
+      - T3_Worktree_Compatibility
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26.13.1
+          package-manager-cache: false
+      - name: Install pinned dependencies
+        run: |
+          test "$(git rev-parse HEAD^)" = "7219152a726617f15cb58f0985ce567b7f350f54"
+          git diff --exit-code HEAD^ HEAD -- apps/server/src/workspace/TaskFolders.ts apps/server/src/workspace/TaskFolders.test.ts
+          npm install --global pnpm@12.14.0
+          pnpm --filter 't3...' install --frozen-lockfile --ignore-scripts
+      - name: Verify macOS worktree cases
+        working-directory: apps/server
+        run: |
+          uname -srm
+          sw_vers
+          node --version
+          git --version
+          ./node_modules/.bin/vp test run src/workspace/TaskFolders.test.ts --reporter=verbose

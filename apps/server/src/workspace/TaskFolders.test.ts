@@ -130,6 +130,20 @@ it.live("lays a plain wrapper out as links around its repositories' worktrees", 
         { path: unborn },
       ]);
       const root = taskFolder.root;
+      const assertSharedFile = Effect.fnUntraced(function* (relativePath: string) {
+        const original = path.join(shop, relativePath);
+        const shared = path.join(root, relativePath);
+        if (process.platform !== "win32") {
+          assert.equal(yield* fileSystem.readLink(shared), original);
+          return;
+        }
+        // The fixture uses one volume. Both a symlink and a hard link resolve to the same file.
+        const from = yield* fileSystem.stat(original);
+        const to = yield* fileSystem.stat(shared);
+        assert.isTrue(Option.isSome(from.ino));
+        assert.deepEqual(to.ino, from.ino);
+        assert.equal(to.dev, from.dev);
+      });
 
       assert.equal(branch, "feature");
       assert.deepEqual(
@@ -151,15 +165,16 @@ it.live("lays a plain wrapper out as links around its repositories' worktrees", 
           ],
         },
       );
-      // Shared with the original, never copied.
-      assert.equal(
-        yield* fileSystem.readLink(path.join(root, "AGENTS.md")),
-        path.join(shop, "AGENTS.md"),
-      );
+      yield* assertSharedFile("AGENTS.md");
       assert.isTrue(yield* isLink(path.join(root, "notes")));
+      yield* fileSystem.writeFileString(path.join(shop, "notes", "live.txt"), "updated");
+      assert.equal(
+        yield* fileSystem.readFileString(path.join(root, "notes", "live.txt")),
+        "updated",
+      );
       // The folder leading to a repository is real, and still shows what else it holds.
       assert.isFalse(yield* isLink(path.join(root, "services")));
-      assert.isTrue(yield* isLink(path.join(root, "services", "README.md")));
+      yield* assertSharedFile(path.join("services", "README.md"));
       // A tracked repository that was not chosen is absent: a link would be the original checkout.
       assert.isFalse(yield* fileSystem.exists(path.join(root, "unpicked")));
       // So is a chosen one with no commit yet, which has nothing to branch from.
@@ -174,10 +189,21 @@ it.live("lays a plain wrapper out as links around its repositories' worktrees", 
       // A file of the thread's own keeps the folder, and a folder that stays keeps its links.
       yield* fileSystem.writeFileString(path.join(root, "draft.md"), "mine\n");
       yield* taskFolders.remove({ root, force: false, forget: true, projectCommands: "permitted" });
+      yield* assertSharedFile("AGENTS.md");
+      yield* fileSystem.remove(path.join(root, "draft.md"));
+      const cleanup = yield* taskFolders.remove({
+        root,
+        force: false,
+        forget: true,
+        projectCommands: "permitted",
+      });
+      assert.deepEqual(cleanup.kept, []);
+      assert.isFalse(yield* fileSystem.exists(root));
       assert.equal(
-        yield* fileSystem.readLink(path.join(root, "AGENTS.md")),
-        path.join(shop, "AGENTS.md"),
+        yield* fileSystem.readFileString(path.join(shop, "notes", "live.txt")),
+        "updated",
       );
+      assert.equal(yield* fileSystem.readFileString(path.join(shop, "AGENTS.md")), "root rules\n");
     }),
   ),
 );
@@ -873,6 +899,9 @@ it.live("removes what it created when one repository fails", () =>
       const broken = yield* repository("shop/broken");
       yield* fileSystem.writeFileString(path.join(broken, ".git", "worktrees"), "");
       yield* fileSystem.writeFileString(path.join(tmp, "shop", "AGENTS.md"), "rules\n");
+      const notes = path.join(tmp, "shop", "notes");
+      yield* fileSystem.makeDirectory(notes);
+      yield* fileSystem.writeFileString(path.join(notes, "sentinel.txt"), "keep");
       state.workspaceRoot = path.join(tmp, "shop");
       state.trackedFolders = tracked(api, broken);
       const config = yield* ServerConfig.ServerConfig;
@@ -884,7 +913,11 @@ it.live("removes what it created when one repository fails", () =>
       assert.equal(yield* run(api, "branch", "--format=%(refname:short)"), "main");
       assert.deepEqual(yield* fileSystem.readDirectory(path.join(config.worktreesDir, "shop")), []);
       assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
-      assert.isTrue(yield* fileSystem.exists(path.join(tmp, "shop", "AGENTS.md")));
+      assert.equal(
+        yield* fileSystem.readFileString(path.join(tmp, "shop", "AGENTS.md")),
+        "rules\n",
+      );
+      assert.equal(yield* fileSystem.readFileString(path.join(notes, "sentinel.txt")), "keep");
     }),
   ),
 );
